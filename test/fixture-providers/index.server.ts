@@ -3,25 +3,27 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { createFixtureProvider } from "./server/fixture-provider";
 
 export default function contribute(server: PluginServerContext) {
-  for (const id of ["fixture-planner", "fixture-builder", "fixture-broken"]) {
+  for (const id of ["fixture-planner", "fixture-builder", "fixture-broken", "fixture-spare"]) {
     server.registerProvider(createFixtureProvider(id));
   }
-  // fixture-builder reports a 5-hour window at 60%, so the tests can push it over a limit.
-  server.registerUsageSource({
-    id: "fixture-builder",
-    label: "fixture-builder (test)",
-    providers: ["fixture-builder"],
-    input: z.object({}),
-    async discover() {
-      return [{ key: "fixture", label: "Fixture account", provider: "fixture-builder", input: {} }];
-    },
-    async fetch() {
-      return {
-        status: "available",
-        planLabel: "Fixture",
-        windows: [{ id: "five_hour", label: "5-hour", shortLabel: "5h", usedPct: 60, remainingPct: 40, durationSeconds: 18_000 }],
-      };
-    },
-  });
+  // The spare has known headroom when a test puts the builder over its limit.
+  for (const [id, usedPct] of [["fixture-builder", 60], ["fixture-spare", 10]] as const) {
+    server.registerUsageSource({
+      id,
+      label: `${id} (test)`,
+      providers: [id],
+      input: z.object({}),
+      async discover() {
+        return [{ key: "fixture", label: "Fixture account", provider: id, input: {} }];
+      },
+      async fetch() {
+        return {
+          status: "available",
+          planLabel: "Fixture",
+          windows: [{ id: "five_hour", label: "5-hour", shortLabel: "5h", usedPct, remainingPct: 100 - usedPct, durationSeconds: 18_000 }],
+        };
+      },
+    });
+  }
   return () => {};
 }

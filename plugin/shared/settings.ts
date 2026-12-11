@@ -120,6 +120,10 @@ export const RoutingValuesSchema = z
     defaultTierId: z.string().default("medium"),
     /** Skip an entry when any of its provider's usage windows is above this percentage. */
     quotaThreshold: z.number().int().min(1).max(100).default(90),
+    /** Ask before rerouting a follow-up when another model in the tier has quota. */
+    askOnQuota: z.boolean().default(false),
+    /** Hours before asking the classifier about a follow-up; zero disables the check. */
+    idleRouteHours: z.number().int().min(0).max(168).default(0),
     /** Largest handoff summary sent to a replacement delegate. */
     handoffBudgetChars: z.number().int().min(2_000).max(100_000).default(24_000),
     setupBannerDismissed: z.boolean().default(false),

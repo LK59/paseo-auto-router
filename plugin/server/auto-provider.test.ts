@@ -1,6 +1,7 @@
 import type { ProviderEvent, ProviderInput } from "@getpaseo/plugin/server/provider";
 import { beforeEach, describe, expect, it } from "vitest";
 import { closeClassifiers } from "./classifier";
+import type { UsageInfo } from "../shared/catalog";
 import { RoutingValuesSchema, type RoutingValues } from "../shared/settings";
 import { AGENT_ID_ENV, createAutoProvider, DELEGATE_METADATA_KEY, delegateRoute } from "./auto-provider";
 import type { PaseoApi } from "./types";
@@ -136,7 +137,8 @@ async function setup({
   classifierReply = null,
   watchIntervalMs,
   refreshError,
-}: { values?: RoutingValues; create?: (agent: FakeAgent) => Promise<void>; classifierReply?: string | null; watchIntervalMs?: number; refreshError?: Error } = {}) {
+  usage = [],
+}: { usage?: UsageInfo[]; values?: RoutingValues; create?: (agent: FakeAgent) => Promise<void>; classifierReply?: string | null; watchIntervalMs?: number; refreshError?: Error } = {}) {
   const agents = new Map<string, FakeAgent>();
   const helpers: FakeAgent[] = [];
   const created: FakeAgent[] = [];
@@ -163,7 +165,7 @@ async function setup({
     },
     providers: {
       snapshot: async () => ({ entries: PROVIDERS }),
-      listUsage: async () => ({ providers: [] }),
+      listUsage: async () => ({ providers: usage }),
       listModels: async () => ({ models: [] }),
     },
   } as unknown as PaseoApi;
@@ -206,6 +208,108 @@ function gate() {
   const promise = new Promise<void>((done) => (release = done));
   return { promise, release };
 }
+
+describe("resume routing", () => {
+  const values = RoutingValuesSchema.parse({
+    ...VALUES,
+    idleRouteHours: 24,
+    askOnQuota: true,
+    classifier: { mode: "model", provider: "claude", model: "opus" },
+  });
+
+  async function resume(options: { reply?: string; ageHours?: number; usage?: UsageInfo[] } = {}) {
+    const t = await setup({ values, classifierReply: options.reply, usage: options.usage });
+    const delegate = new FakeAgent("existing", { provider: "codex/gpt", modeId: "auto" });
+    t.agents.set(delegate.id, delegate);
+    await t.open({
+      key: "existing-chat",
+      binding: { target: "codex/gpt", reason: "no keywords matched", delegateId: delegate.id, tierId: "medium", entryId: "m1" },
+      lastActivityAt: Date.now() - (options.ageHours ?? 25) * 3_600_000,
+      firstRequest: "Add a year filter",
+      lastRequest: "Test the year filter",
+    });
+    const choice = () => t.events.find((event) => event.type === "session.permission");
+    const answer = async (id: "keep" | "switch" | "cancel") => {
+      const question = choice();
+      if (question?.type !== "session.permission") throw new Error("Missing routing choice");
+      await t.send({
+        type: "session.permission", sessionId: "s1", permissionId: question.request.id,
+        response: { behavior: id === "cancel" ? "deny" : "allow", selectedActionId: id },
+      });
+    };
+    return { ...t, delegate, choice, answer };
+  }
+
+  it("waits for approval before switching for a new task after inactivity", async () => {
+    const t = await resume({ reply: '{"decision":"new-task","tier":"Complex"}' });
+    await t.prompt("next", "Design the multi-node storage migration");
+    await until(() => Boolean(t.choice()));
+    expect(t.choice()).toMatchObject({ request: { description: expect.stringContaining("new task for Complex") } });
+    expect(t.delegate.sent).toEqual([]);
+    expect(t.created).toEqual([]);
+
+    await t.answer("switch");
+    await until(() => t.created[0]?.sent.length === 1);
+    expect(t.created[0]!.config.provider).toBe("claude/opus");
+    expect(t.created[0]!.sent[0]).toMatchObject({
+      text: "Design the multi-node storage migration",
+      options: { attachments: [expect.objectContaining({ title: "Auto handoff" })] },
+    });
+    expect(t.delegate.sent).toEqual([]);
+    expect(t.persisted()?.persistence.data).toMatchObject({
+      binding: { target: "claude/opus" },
+      taskRequest: "Design the multi-node storage migration",
+    });
+  });
+
+  it.each([
+    [25, '{"decision":"continue"}'],
+    [25, '{"tier":"Complex"}'],
+    [4, '{"decision":"new-task","tier":"Complex"}'],
+  ])("keeps the existing model without a confirmed new task (%s hours)", async (ageHours, reply) => {
+    const t = await resume({ ageHours, reply });
+    await t.prompt("next", "Continue");
+    await until(() => t.delegate.sent.length === 1);
+    expect(t.choice()).toBeUndefined();
+    expect(t.created).toEqual([]);
+  });
+
+  const usage = [
+    { providerId: "codex", windows: [{ id: "5h", label: "5-hour", usedPct: 96 }] },
+    { providerId: "claude", windows: [{ id: "5h", label: "Session", usedPct: 10 }] },
+  ];
+
+  it.each(["keep", "cancel"] as const)("offers a quota switch without waiting for inactivity and respects %s", async (choice) => {
+    const t = await resume({ ageHours: 0, usage });
+    await t.prompt("next", "Keep working on the filter");
+    await until(() => Boolean(t.choice()));
+    expect(t.choice()).toMatchObject({ request: { description: expect.stringContaining("96%") } });
+    expect(t.delegate.sent).toEqual([]);
+    await t.answer(choice);
+    await until(() => choice === "keep" ? t.delegate.sent.length === 1 : t.turnState("next").includes("canceled"));
+    expect(t.created).toEqual([]);
+    expect(t.delegate.sent).toHaveLength(choice === "keep" ? 1 : 0);
+  });
+
+  it("stops a pending routing choice without dispatching the message", async () => {
+    const t = await resume({ ageHours: 0, usage });
+    await t.prompt("next", "Keep working on the filter");
+    await until(() => Boolean(t.choice()));
+    await t.send({ type: "session.interrupt", sessionId: "s1", requestId: "stop" });
+    await until(() => t.turnState("next").includes("canceled"));
+    expect(t.delegate.sent).toEqual([]);
+    expect(t.created).toEqual([]);
+    expect(t.events.some((event) => event.type === "session.permission_resolved")).toBe(true);
+  });
+
+  it("does not offer a quota switch if the other model has no usage reading", async () => {
+    const t = await resume({ ageHours: 0, usage: usage.slice(0, 1) });
+    await t.prompt("next", "Keep working on the filter");
+    await until(() => t.delegate.sent.length === 1);
+    expect(t.choice()).toBeUndefined();
+    expect(t.notes()).toContainEqual(expect.stringContaining("96%"));
+  });
+});
 
 describe("Auto provider", () => {
   it("routes, relays the reply, and ends the turn with the delegate's usage and Auto's metrics", async () => {
