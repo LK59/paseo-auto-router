@@ -98,7 +98,7 @@ export function TierTab(props: TierTabProps) {
             label="Pick"
             hint={
               tier.pick === "headroom"
-                ? "Each new chat goes to the model whose provider has the most usage headroom. Models with unknown usage come after those with known room."
+                ? "Each new chat goes to the model with the most usage headroom. Models with unknown usage come after those with known room."
                 : "Each new chat goes to the first model that can start."
             }
             value={tier.pick}
@@ -167,12 +167,16 @@ export function TierTab(props: TierTabProps) {
   );
 }
 
+/** Below this row width the ↑/↓ buttons move into the edit panel, so the model's name keeps its room. */
+const NARROW_ROW_PX = 520;
+
 function ModelRow({ tier, index, entry, entryIndex, values, theme, providers, usage, changeTier, changeEntry, editing, onToggleEdit, compact }: TierTabProps & {
   entry: Entry;
   entryIndex: number;
   editing: boolean;
   onToggleEdit(): void;
 }) {
+  const [width, setWidth] = useState(0);
   const id = `auto-router-tier-${index}-entry-${entryIndex}`;
   const provider = providers?.get(entry.provider);
   const problem = providerProblem(providers, entry.provider);
@@ -183,43 +187,58 @@ function ModelRow({ tier, index, entry, entryIndex, values, theme, providers, us
     modelOptions.push({ label: `${modelOf(provider, entry.model)?.label ?? entry.model} (not in your list)`, value: entry.model });
   }
   const thinking = thinkingChoices(provider, entry.model);
-  const facts = [
-    [quota.summary, quota.age].filter(Boolean).join(", ") + (quota.level === "over" ? " · over the limit" : ""),
-    entry.readsImages ? null : "no images",
-    entry.enabled ? null : "off",
-  ].filter(Boolean);
   const last = tier.entries.length - 1;
-  const position = entryIndex === 0 ? "Main" : String(entryIndex + 1);
   const name = describeEntry(entry, providers);
+  // Phones, and rows squeezed by a narrow window, keep only the switch and Edit beside the name.
+  const narrow = compact || (width > 0 && width < NARROW_ROW_PX);
+
+  const fallbackModel = entry.model ? undefined : modelOf(provider, "");
+  const title = entry.model
+    ? (modelOf(provider, entry.model)?.label ?? entry.model)
+    : `Provider default${fallbackModel ? ` (${fallbackModel.label ?? fallbackModel.id})` : ""}`;
+  const details = [providerLabel(providers, entry.provider), entry.thinking ? `Thinking: ${thinkingLabel(thinking, entry.thinking)}` : null].filter(Boolean).join(" · ");
+  const usageText = [quota.summary, quota.age].filter(Boolean).join(", ");
+  const extras = [entry.readsImages ? null : "no images", entry.enabled ? null : "off"].filter(Boolean);
+  const muted = theme.colors.foregroundMuted;
+  const dim = entry.enabled ? 1 : 0.55;
+
   const order = (
     <>
       <Button label="↑" a11y={`Move ${name} up`} theme={theme} disabled={entryIndex === 0} onPress={() => changeTier(tier.id, (current) => ({ entries: move(current.entries, entryIndex, -1) }))} testID={`${id}-up`} />
       <Button label="↓" a11y={`Move ${name} down`} theme={theme} disabled={entryIndex === last} onPress={() => changeTier(tier.id, (current) => ({ entries: move(current.entries, entryIndex, 1) }))} testID={`${id}-down`} />
-      <Button
-        label="Remove"
-        a11y={`Remove ${name}`}
-        tone="danger"
-        theme={theme}
-        onPress={() => changeTier(tier.id, (current) => ({ entries: current.entries.filter((candidate) => candidate.id !== entry.id) }))}
-        testID={`${id}-remove`}
-      />
     </>
   );
 
   return (
-    <>
-      <SettingsRow
-        label={`${position} · ${describeEntry(entry, providers)}`}
-        hint={problem ? undefined : facts.join(" · ")}
-        error={problem ? `${providerLabel(providers, entry.provider)}: ${problem}. Auto will skip this model.` : null}
-        testID={id}
-      >
-        <Buttons>
-          {quota.level === "over" && !problem ? <Text style={{ color: theme.colors.statusWarning, fontSize: 12, alignSelf: "center" }}>over limit</Text> : null}
+    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      <View testID={id} style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 16, minHeight: 52 }}>
+        <View
+          accessibilityLabel={entryIndex === 0 ? "Main model" : `Fallback ${entryIndex}`}
+          style={{ width: 24, height: 24, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, alignItems: "center", justifyContent: "center", opacity: dim }}
+        >
+          <Text style={{ color: muted, fontSize: 12, fontWeight: "600" }}>{entryIndex + 1}</Text>
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text numberOfLines={2} style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500", opacity: dim }}>{title}</Text>
+          <Text numberOfLines={2} style={{ color: muted, fontSize: 12, opacity: dim }}>
+            {entryIndex === 0 ? <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>Main · </Text> : null}
+            {details}
+          </Text>
+          {problem ? (
+            <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>{`${providerLabel(providers, entry.provider)}: ${problem}. Auto will skip this model.`}</Text>
+          ) : (
+            <Text style={{ color: muted, fontSize: 12 }}>
+              {usageText}
+              {quota.level === "over" ? <Text style={{ color: theme.colors.statusWarning, fontWeight: "600" }}> · over the limit</Text> : null}
+              {extras.length ? ` · ${extras.join(" · ")}` : ""}
+            </Text>
+          )}
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
           <Switch
             value={entry.enabled}
             onValueChange={(enabled) => changeEntry(tier.id, entry.id, { enabled })}
-            accessibilityLabel={`Use ${describeEntry(entry, providers)}`}
+            accessibilityLabel={`Use ${name}`}
             testID={`${id}-enabled`}
             trackColor={{ true: theme.colors.statusSuccess, false: theme.colors.border }}
             thumbColor="#ffffff"
@@ -227,13 +246,13 @@ function ModelRow({ tier, index, entry, entryIndex, values, theme, providers, us
             {...({ activeThumbColor: "#ffffff" } as object)}
           />
           <Button label={editing ? "Done" : "Edit"} a11y={editing ? `Done editing ${name}` : `Edit ${name}`} theme={theme} onPress={onToggleEdit} testID={`${id}-edit`} />
-          {compact ? null : order}
-        </Buttons>
-      </SettingsRow>
+          {narrow ? null : order}
+        </View>
+      </View>
       {editing ? (
-        <View style={{ paddingLeft: compact ? 0 : 16 }}>
-          {compact ? (
-            <SettingsRow label="Order">
+        <View style={{ marginLeft: narrow ? 0 : 52, borderTopWidth: 1, borderColor: theme.colors.border }}>
+          {narrow ? (
+            <SettingsRow label="Order" hint={entryIndex === 0 ? "Main model" : `Fallback ${entryIndex}`}>
               <Buttons>{order}</Buttons>
             </SettingsRow>
           ) : null}
@@ -271,9 +290,21 @@ function ModelRow({ tier, index, entry, entryIndex, values, theme, providers, us
             onValueChange={(value) => changeEntry(tier.id, entry.id, { quotaThreshold: value === "" ? null : Number(value) })}
             testID={`${id}-quota`}
           />
+          <SettingsRow label="Remove from this tier" hint="Other tiers keep their own copy of this model.">
+            <Buttons>
+              <Button
+                label="Remove"
+                a11y={`Remove ${name}`}
+                tone="danger"
+                theme={theme}
+                onPress={() => changeTier(tier.id, (current) => ({ entries: current.entries.filter((candidate) => candidate.id !== entry.id) }))}
+                testID={`${id}-remove`}
+              />
+            </Buttons>
+          </SettingsRow>
         </View>
       ) : null}
-    </>
+    </View>
   );
 }
 

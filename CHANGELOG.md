@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- **Antigravity permissions work.** Auto no longer mistakes Antigravity for Codex, so it stops sending Codex-only options (`plan_mode`, `service_tier`) that Antigravity rejected and that kept Gemini models from starting. Ask uses Antigravity's approval-gated mode; Auto-review, which Antigravity lacks, falls back to Ask, not Accept edits. Thanks to @LK59 (#1).
+- **Antigravity quota pools.** Gemini and Claude/GPT models on Antigravity are checked against their own usage windows for skipping, headroom ranking, rerouting and warnings, so a full Gemini quota no longer makes Auto skip Claude Opus. Reports with only provider-wide usage still work. Thanks to @LK59 (#2).
+- **Model rows no longer overlap.** With several models in a tier, long model names were squeezed beside the row's buttons and wrapped mid-word, and the buttons wrapped unevenly from row to row. Each row now shows its position, the model's name on its own line, the provider and thinking level, and its usage, with the buttons in a fixed column. **Remove** is under **Edit**, and when a row is narrow ↑/↓ move there too. A model that is off is dimmed, and "over the limit" appears once, in the warning colour.
+- The **Most usage headroom** hint now says it compares models, not providers.
+
 ## 1.0.2
 
 Listing refresh; no code changes.

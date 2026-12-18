@@ -69,8 +69,8 @@ export const TierSchema = z.object({
   pattern: z.string().default("").refine((value) => value === "" || isValidPattern(value), "Enter a valid regular expression"),
   entries: z.array(EntrySchema).max(MAX_ENTRIES, `A tier holds at most ${MAX_ENTRIES} models`).default([]),
   /**
-   * How a new chat picks among the tier's models: the first that can start, or the one whose
-   * provider has the most usage headroom. Either way the rest are fallbacks.
+   * How a new chat picks among the tier's models: the first that can start, or the one with the
+   * most usage headroom. Either way the rest are fallbacks.
    */
   pick: z.enum(["order", "headroom"]).default("order"),
   /** What the tier is for, in plain words. Only the classifier model reads it. Empty uses the built-in text for Simple, Medium and Complex. */
