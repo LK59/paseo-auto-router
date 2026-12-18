@@ -53,9 +53,6 @@ export function providerModesOf(providerId: string, info: Pick<ProviderInfo, "mo
   };
 }
 
-/** The model part of `provider/model`; empty for a bare provider. */
-export const modelIdOf = (target: string) => (target.includes("/") ? target.slice(target.indexOf("/") + 1) : "");
-
 export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
