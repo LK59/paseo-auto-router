@@ -275,6 +275,26 @@ function RoutingEditor({ settings, theme, providers, usage, catalogError, compac
 
           <ClassifierSection values={values} providers={providers} errors={errors} change={change} />
 
+          <SettingsSection title="Existing chats">
+            <SettingsCard>
+              <SettingsSwitch
+                label="Suggest switching when over quota"
+                hint="Ask before sending a follow-up if another model in the same tier has quota."
+                value={values.askOnQuota}
+                onValueChange={(askOnQuota) => change((current) => ({ ...current, askOnQuota }))}
+                testID="auto-router-ask-on-quota"
+              />
+              <SettingsSelect
+                label="Check for a new task after inactivity"
+                hint="The classifier compares recent request text and asks before switching models. Requires a model classifier."
+                value={String(values.idleRouteHours)}
+                options={[0, 6, 12, 24, 48, 72, 168].map((hours) => ({ label: hours ? `${hours} hours` : "Off", value: String(hours) }))}
+                onValueChange={(value) => change((current) => ({ ...current, idleRouteHours: Number(value) }))}
+                testID="auto-router-idle-route-hours"
+              />
+            </SettingsCard>
+          </SettingsSection>
+
           <SettingsSection
             title="Subagents"
             info="Claude, Codex and Muse chats pick a model for each subagent by its subtask, never stronger than the chat's own model. Other providers' subagents use the chat's model."

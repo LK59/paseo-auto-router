@@ -16,6 +16,7 @@ Auto router adds **Auto** to Paseo's model picker. Pick Auto, and each new chat 
 - **`/reroute [tier | provider/model] [instructions]`** moves a chat to the next model, another tier, or a specific model. The new model gets a bounded summary of the conversation, in the same format as Paseo's own provider switch.
 - **The model's own commands.** Once a chat has a model, its slash commands appear beside `/reroute`, and a message sent mid-turn joins the running turn.
 - **Optional classifier.** Choose a small, fast model such as Claude Haiku to sort first messages that match no keywords, using a one-line description of each tier. Each message gets a fresh session, so it never sees another chat's text. If it takes longer than 8 seconds (15 while its session starts) or names no tier, the chat goes to the default tier.
+- **Optional suggestions for existing chats.** Auto can offer another model when the current one is over its limit, or when you return after a break with a new task. It asks before sending your message, and both options are off by default.
 - **Subagents by task.** Claude Code, Codex and Muse chats are told which cheaper models from your tiers to give their subagents, never above the chat's own model.
 - **Try it.** Type a message in the settings to see the tier, model and fallback Auto would use, and ask the classifier when no keyword matches.
 
@@ -29,9 +30,9 @@ Configure it in **Settings → Plugins → Auto router**, or run **Configure Aut
 
 ## Data and permissions
 
-- Your messages, images and attachments go to the provider model the chat is routed to, the same as if you had picked that model yourself. When a chat moves to another model, through `/reroute`, a thinking change or a replaced model, a summary of the recent conversation goes to the new model as well. Chats switched to Auto from another provider pass on the history Paseo includes.
+- Your messages, images and attachments go to the provider model the chat is routed to, the same as if you had picked that model yourself. When a chat moves to another model, through `/reroute`, a switch you accept, a thinking change or a replaced model, a summary of the recent conversation goes to the new model as well. Chats switched to Auto from another provider pass on the history Paseo includes.
 - Routing runs on the daemon. Auto matches keywords locally and makes no network requests of its own. It reads your providers' model lists and the usage reported by Paseo's usage sources.
-- If you turn on the classifier, the first 2,000 characters of a first message that matches no keywords go to the classifier model you chose, through that provider's existing login and usage. It runs as a hidden background agent in Plan mode. Each message gets a new session that is archived after it answers, so no other chat's text is in its context. One session waits for the next chat, warmed up with a fixed prompt that holds no chat text, so it can answer quickly; that warm-up is one extra tiny request per classified chat. Images and attachments are not sent to it. With keywords only, which is the default, nothing extra is sent.
+- If you turn on the classifier, the first 2,000 characters of a first message that matches no keywords go to the classifier model you chose, through that provider's existing login and usage. It runs as a hidden background agent in Plan mode. Each message gets a new session that is archived after it answers, so no other chat's text is in its context. One session waits for the next chat, warmed up with a fixed prompt that holds no chat text, so it can answer quickly; that warm-up is one extra tiny request per classified message. If you turn on the inactivity check, it can also send up to 2,000 characters each of a follow-up, the current task's first request and the previous request. Images and attachments are not sent to it. With keywords only, which is the default, nothing extra is sent.
 - With subagent routing on, Auto adds a short list of your tier models to the system prompt of Claude Code, Codex and Muse chats.
 - Routing settings are stored in Paseo's plugin settings on the daemon. Each chat's choice of model is stored with the chat.
 - When a chat moves to another model, Auto archives the previous one. Its chat stays readable under archived agents.
@@ -39,7 +40,7 @@ Configure it in **Settings → Plugins → Auto router**, or run **Configure Aut
 
 ## Limits
 
-- Keywords decide unless you turn on the classifier, which only sorts the first message of a chat. Auto does not move a chat between tiers on its own.
+- Keywords decide unless you turn on the classifier. By default only the first message of a chat is sorted. Auto does not move a chat between tiers without asking.
 - Subagent routing is an instruction the model may not follow, and it covers only Claude Code, Codex and Muse. Copilot, Cursor and Kimi could follow it, but Paseo does not yet pass a plugin's system prompt to them.
 - Paseo cannot change thinking or the permission mode of a running model. A thinking change restarts the same model with your next message and a conversation summary. A permission change applies from your next message.
 - Speed affects only Codex models. A mode a provider lacks falls back to the next safer one, and the chat says so.

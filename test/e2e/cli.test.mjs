@@ -176,6 +176,31 @@ async function scenarios() {
   setRouting(ROUTING);
   console.log("PASS: a running chat over its limit stayed put and warned once");
 
+  const review = run("Start the approval check");
+  assert.equal(review.status, "completed");
+  const defaultTier = ROUTING.tiers.find((tier) => tier.id === ROUTING.defaultTierId);
+  setRouting({
+    ...ROUTING,
+    quotaThreshold: 50,
+    askOnQuota: true,
+    tiers: ROUTING.tiers.map((tier) => tier === defaultTier ? {
+      ...tier,
+      entries: [...tier.entries, { ...tier.entries[0], id: "default-spare", provider: "fixture-spare" }],
+    } : tier),
+  });
+  const heldText = "Continue with an approved route change";
+  send(review.agentId, heldText, ["--no-wait"]);
+  const reviewClient = await hostClient();
+  const choice = await eventually(async () => (await reviewClient.fetchAgent({ agentId: review.agentId })).agent?.pendingPermissions?.[0], "the route choice");
+  assert.match(choice.description, /60%.*fixture-spare/);
+  assert.deepEqual(choice.actions.map((action) => action.id), ["keep", "switch", "cancel"]);
+  assert.doesNotMatch(logs(review.agentId), /received .*approved route change/);
+  await reviewClient.respondToPermission(review.agentId, choice.id, { behavior: "allow", selectedActionId: "switch" });
+  await eventually(() => logs(review.agentId).includes(`]: ${heldText}`), "the approved route change");
+  assert.equal(answeredBy(logs(review.agentId), "fixture-spare", heldText).attachments, "handoff-summary");
+  setRouting(ROUTING);
+  console.log("PASS: the quota choice held the message and switched only after approval");
+
   const spread = run("Spread the load");
   assert.equal(spread.status, "completed");
   answeredBy(logs(spread.agentId), "fixture-builder", "Spread the load");

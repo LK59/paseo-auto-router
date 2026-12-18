@@ -81,7 +81,7 @@ Older settings migrate on first read. v0.2 tiers get **Pick: In order**, so they
 
 ## How it behaves
 
-- **Sticky delegate.** The first message picks the tier and creates a delegate agent (a child of the Auto chat, in the same workspace). Later messages go to it, and the tier never changes on its own. The binding lives in Auto's provider persistence, so it survives daemon restarts.
+- **Sticky delegate.** The first message picks the tier and creates a delegate agent (a child of the Auto chat, in the same workspace). Later messages go to it. The model and tier change only through `/reroute` or when you accept a switch offered under [Existing chats](#existing-chats). The binding lives in Auto's provider persistence, so it survives daemon restarts.
 - **Fallback only before sending, within the tier.** Models that are missing, disabled, unavailable, over their usage limit, or unable to read an attached image are skipped, and a creation failure moves on to the next model in the same tier. After `send`, a failure is reported and nothing is retried elsewhere.
 - **Route note.** Each new delegate is announced in the chat, for example `Auto → Complex · claude/opus (thinking: High) · matched “review”. Skipped codex/gpt-5.5 (5-hour usage at 93%).`
 - **Composer controls.** An Auto chat has its own Thinking, Permissions and Speed controls, set before the first message or at any time after. Auto translates them for whichever provider the chat runs on, and `/reroute` and a replacement delegate keep them.
@@ -99,7 +99,7 @@ Older settings migrate on first read. v0.2 tiers get **Pick: In order**, so they
     Auto picks the column from the mode IDs a provider reports, so a provider that names its modes like one of these gets the same table. Any other provider keeps its default mode for Ask and gets Plan only if it has a mode called `plan`.
   - **Speed:** Normal (the default), Flex or Fast. Only Codex has a speed setting, and the change applies at once; other providers ignore it, and the chat says so.
   - **Chats from before v0.4** show the closest values to what their model runs with, and nothing changes until you pick one.
-- **Usage on a running chat.** A chat whose model goes over its limit stays on it. Auto warns once per usage window and suggests `/reroute`. A chat whose provider was disabled keeps its running delegate and warns once.
+- **Usage on a running chat.** A chat whose model goes over its limit stays on it by default. Auto warns once per usage window and suggests `/reroute`; with **Suggest switching when over quota** it offers another model instead when one has room. A chat whose provider was disabled keeps its running delegate and warns once.
 - **Tier suggestions.** When a later message matches a different tier's keywords, Auto suggests `/reroute <tier>` once per tier. The chat does not move on its own.
 - **Steering and commands.** A message sent while the delegate works joins its running turn. Once a chat has a model, that model's own slash commands are listed beside `/reroute` and run on it.
 - **Turn details.** Each finished turn shows the model and tier it ran on, the delegate's own metrics, and its token usage.
@@ -110,16 +110,22 @@ Older settings migrate on first read. v0.2 tiers get **Pick: In order**, so they
 - **Stop while starting.** Stopping a turn while its model is still starting leaves the chat where it was; the half-started delegate is archived. Routing and control changes in one chat run one at a time.
 - **Archive.** Archiving the Auto chat archives its delegates (Paseo archives child agents).
 
-Auto does not weigh providers against each other, escalate a chat between tiers, or retry a sent message. Keywords decide unless you turn on the classifier, and only the first message is classified.
+Auto keeps the selected model by default. The options under [Existing chats](#existing-chats) let it offer a change before a message is sent. Auto never retries a sent message on another delegate.
+
+## Existing chats
+
+Both routing checks under **Existing chats** are optional. **Suggest switching when over quota** asks before sending the next message if another candidate in the same tier has known room. Keep using the current model, switch with a history summary, or cancel the message.
+
+**Check for a new task after inactivity** uses your model classifier after the selected interval. It compares the new message with short excerpts of the current task and the previous request. It offers a different model only when the classifier identifies a clearly new task and that tier's first candidate differs. Continuations, ambiguous requests and classifier failures stay on the current model. A chat saved before this feature records its first activity on its next turn.
 
 ## Classifier
 
-With **Classifier: A model**, the first message of a chat that matches no keywords goes to the model you chose, which answers with one tier name. Keywords are checked first and win, and nothing is classified for `/reroute`, a chat that already has a model, or a subagent.
+With **Classifier: A model**, the first message of a chat that matches no keywords goes to the model you chose, which answers with one tier name. Keywords are checked first and win for new chats. Follow-ups in existing chats are classified only when you turn on **Check for a new task after inactivity**. The classifier skips `/reroute` and subagents.
 
-- **What it sees:** the first 2,000 characters of the typed text, fenced as data, with each tier's name, description and keywords. Images and attachments are not sent. The prompt tells the model to treat the request as data, and any answer other than a tier name is ignored.
+- **What it sees:** the first 2,000 characters of the typed text, fenced as data, with each tier's name, description and keywords. The inactivity check also sends up to 2,000 characters each of the current task's first request and the previous request. Images and attachments are not sent. The prompt tells the model to treat the request as data, and any answer other than a tier name is ignored.
 - **How it runs:** as a hidden background agent on the daemon, in the provider's Plan mode at its lowest thinking level, so it cannot edit files. Each question gets a helper session of its own, archived after its one answer, so no chat's message is ever in the context of another chat's question. A session's first answer takes several seconds even when the agent already exists, and a later one about a second. So one helper is started ahead of the next question and answers a fixed warm-up prompt (`Reply with only the word ready.`), which carries no text from any chat; the real question is then its second turn. It starts when you turn the classifier on, when the daemon reopens its agents, and after each question, and is replaced when you change the classifier. Try it uses its own helper, without a warm-up.
-- **Fallback:** if it has no answer in 8 s (15 s when no warmed-up helper was waiting, since its first answer is slow), fails, or names no tier, the chat goes to the default tier. The route note always says who decided: `classified by claude/claude-haiku-5-5 in 0.8 s`, `… in 7.4 s while it started`, `matched “review”`, or `classifier … took longer than 8.0 s, so it used the default tier`.
-- **Cost:** each classified chat is two short requests on the classifier's provider, the question and the next helper's warm-up, which count against that provider's usage.
+- **Fallback:** for a new chat, if it has no answer in 8 s (15 s when no warmed-up helper was waiting, since its first answer is slow), fails, or names no tier, the chat goes to the default tier. The route note always says who decided: `classified by claude/claude-haiku-5-5 in 0.8 s`, `… in 7.4 s while it started`, `matched “review”`, or `classifier … took longer than 8.0 s, so it used the default tier`.
+- **Cost:** each classified message is two short requests on the classifier's provider, the question and the next helper's warm-up, which count against that provider's usage.
 
 Measured with 1.0 on Paseo 0.19.0-beta.1 with Claude Haiku 5.5 (`test/e2e/classifier-live.mjs`, 2026-12-02): 0.8 to 0.9 s per message on a warmed-up helper, and 10.1 to 10.5 s for the first message on a freshly started daemon with no earlier chats, while its helper started.
 
@@ -150,7 +156,7 @@ For Codex and Muse, each level uses the first switched-on model of that provider
 - **Reload agent** on the Auto chat logs a "diverged" provider-history warning. Paseo owns Auto's history, so Auto replays nothing. The chat is unchanged.
 - Auto learns its own agent ID from an `agent.open.before` hook, because provider connections receive neither the Paseo API nor the agent ID.
 - Route notes and reasoning appear inside the timeline's collapsed tool group; Paseo groups notification rows there.
-- The classifier's helpers are background agents in your home directory, so they can appear in agent lists that show background agents. Each classified chat leaves one archived helper; Paseo gives plugins no way to delete an agent.
+- The classifier's helpers are background agents in your home directory, so they can appear in agent lists that show background agents. Each classified message leaves one archived helper; Paseo gives plugins no way to delete an agent.
 - Subagent routing is an instruction to the model, so the model may not follow it. Auto cannot see or change the model a subagent actually starts on.
 - A control change the provider refuses, such as during a turn, keeps the old value, and the chat says why.
 - Provider-only extras such as Claude's Ultracode or OpenCode's Auto-accept on its own are not shown on Auto.
